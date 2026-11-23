@@ -3,7 +3,8 @@ from llm_sdk import Small_LLM_Model as llm
 from typing import Any
 import os
 import json
-from Gen_model import generate_args_with_retry, generate_func_name, extra_semantic_heuristic
+import sys
+from Gen_model import generate_args_with_retry, generate_func_name, extra_semantic_heuristic, normalize_args
 from Validate import validate_func_name, validate_args
 
 
@@ -18,6 +19,10 @@ def main():
 		output_dir = os.path.join(project_dir, "data", "output")
 		os.makedirs(output_dir, exist_ok=True)
 		output_file = os.path.join(output_dir, "function_calls.join")
+		if "--output" in sys.argv:
+			idx = sys.argv.index("--output")
+			if idx + 1 < len(sys.argv):
+				output_file = sys.argv[idx + 1]
 		for index, prompt_item in enumerate(prompt):
 			if not isinstance(prompt_item, dict):
 				raise ValueError(f"il prompt {index} non e' un oggetto JSON")
@@ -38,6 +43,7 @@ def main():
 			if selected_func is None:
 				raise ValueError(f"Funzione non trovata: {func_name}")
 			args, retry_errors = generate_args_with_retry(model, request, selected_func)
+			args = normalize_args(request, func_name, args)
 			schema_ok, schema_errors = validate_args(args, selected_func)
 			heuristic_errors = extra_semantic_heuristic(request, func_name, args)
 			if not schema_ok:
@@ -51,9 +57,9 @@ def main():
 			if all_errors:
 				updated_item["validation_warnings"] = all_errors
 			updated_prompts.append(updated_item)
-			with open(output_file, "w", encoding="utf-8") as f:
-				json.dump(updated_prompts, f, ensure_ascii=False, indent=2)
-				f.write("\n")
+		with open(output_file, "w", encoding="utf-8") as f:
+			json.dump(updated_prompts, f, ensure_ascii=False, indent=2)
+			f.write("\n")
 	except Error as error:
 		print(error)
 

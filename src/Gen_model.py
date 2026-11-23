@@ -10,27 +10,33 @@ def generate_func_name(
 		request: str,
 		func: list[dict[str, Any]],
 ) -> str:
+	compact_func = [
+		{"name": f.get("name"), "description": f.get("description", "")}
+		for f in func
+		if isinstance(f, dict) and "name" in f
+	]
 	context = (
 		"Scegli la funzione piu' adatta alla richiesta. "
 		'Rispondi con JSOn nel formato {"name": "nome_funzione"}".\n'
-		f"Funzioni disponibili {json.dumps(func, ensure_ascii=False)}\n"
+		f"Funzioni disponibili {json.dumps(compact_func, ensure_ascii=False)}\n"
 		f"Richiesta: {request}\n"
 		"Nome:"
 	)
 	token_ids = model.encode(context)[0].tolist()
 	generated_ids = []
-	valid_names = {item["name"] for item in func if "name" in item}
-	for _ in range(128):
+	valid_names = {item["name"] for item in compact_func}
+	for _ in range(64):
 		logits = model.get_logits_from_input_ids(token_ids + generated_ids)
 		next_id = max(range(len(logits)), key=logits.__getitem__)
 		generated_ids.append(next_id)
 		text = model.decode(generated_ids)
-		match = re.search(r'"name"\s*:\s*"([^"]+)"', text)
-		if match:
-			name = match.group(1)
-			if name not in valid_names:
-				raise ValueError(f"Funzione non disponibile: {name}")
-			return name
+		if "}" in text:
+			match = re.search(r'"name"\s*:\s*"([^"]+)"', text)
+			if match:
+				name = match.group(1)
+				if name not in valid_names:
+					raise ValueError(f"Funzione non disponibile: {name}")
+				return name
 	raise RuntimeError(
 		"Il modello non ha identificato una funzione. Testo:"
 		f"{model.decode(generated_ids)}"
@@ -104,7 +110,7 @@ def generate_args(
 	token_ids = model.encode(context)[0].tolist()
 	generated_ids = []
 	decoder = json.JSONDecoder()
-	for _ in range(128):
+	for _ in range(64):
 		logits = model.get_logits_from_input_ids(token_ids + generated_ids)
 		next_id = max(range(len(logits)), key=logits.__getitem__)
 		generated_ids.append(next_id)
@@ -143,11 +149,23 @@ def generate_args_with_retry(
 ) -> tuple[dict[str, Any], list[str]]:
 	errors: list[str] = []
 	args: dict[str, Any] = {}
-	for attempt in range(3):
+	for attempt in range(2):
 		args = generate_args(model, request, func, error_feedback=errors if attempt > 0 else None)
 		is_valid, schema_errors = validate_args(args, func)
-		heuristic_errors = extra_semantic_heuristic(request, func.get("name", ""), args)
-		errors = schema_errors + heuristic_errors
-		if is_valid and not heuristic_errors:
+		if is_valid:
 			return args, []
+		errors = schema_errors
 	return args, errors
+
+def normalize_args(request: str, func_name: str, args: dict[str, Any]) -> dict[str, Any]:
+	if not isinstance(args, dict):
+		return args
+	fixed = dict(args)
+	if func_name == "fn_greet" and isinstance(fixed.get("name"), str):
+		name_val = fixed["name"]
+		for word in request.split():
+			clean_word = word.strip(".,!?;:\"'()[]{}")
+			if clean_word.lower() == name_val.lower() and clean_word != name_val:
+				fixed["name"] = clean_word
+				break
+	return fixed

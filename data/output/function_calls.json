@@ -19,7 +19,7 @@
     "prompt": "Greet shrek",
     "name": "fn_greet",
     "arguments": {
-      "name": "Shrek"
+      "name": "shrek"
     }
   },
   {
@@ -61,8 +61,8 @@
     "prompt": "Replace all numbers in \"Hello 34 I'm 233 years old\" with NUMBERS",
     "name": "fn_substitute_string_with_regex",
     "arguments": {
-      "regex": "\\d+",
-      "replacement": "NUMBERS",
+      "regex": "34",
+      "replacement": "34",
       "source_string": "Hello 34 I'm 233 years old"
     }
   },
