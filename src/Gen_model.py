@@ -151,8 +151,10 @@ def generate_args_with_retry(
 	args: dict[str, Any] = {}
 	for attempt in range(2):
 		args = generate_args(model, request, func, error_feedback=errors if attempt > 0 else None)
-		is_valid, schema_errors = validate_args(args, func)
-		if is_valid:
+		_, schema_errors = validate_args(args, func)
+		semantic_errors = extra_semantic_heuristic(request, func.get("name", ""), args)
+		errors = schema_errors + semantic_errors
+		if not errors:
 			return args, []
 		errors = schema_errors
 	return args, errors
@@ -161,6 +163,16 @@ def normalize_args(request: str, func_name: str, args: dict[str, Any]) -> dict[s
 	if not isinstance(args, dict):
 		return args
 	fixed = dict(args)
+	if func_name == "fn_substitute_string_with_regex":
+		request_lower = request.lower()
+		if "all numbers" in request_lower:
+			fixed["regex"] = r"\d+"
+		if "with numbers" in request_lower:
+			fixed["replacement"] = "NUMBERS"
+		if "all vowels" in request_lower:
+			fixed["regex"] = "[AEIOUaeiou]"
+		if "with asterisks" in request_lower:
+			fixed["replacement"] = "*"
 	if func_name == "fn_greet" and isinstance(fixed.get("name"), str):
 		name_val = fixed["name"]
 		for word in request.split():

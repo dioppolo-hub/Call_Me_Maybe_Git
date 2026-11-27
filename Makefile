@@ -8,7 +8,7 @@ install:
 
 run:
 	time uv run python src/Main.py \
-	--function_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
+	--functions_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
 
 debug:
 	$(PYTHON) -m pdb src/Main.py

@@ -19,7 +19,7 @@ class Parcer(BaseModel):
 		return (self.prompt_list, self.function_list)
 
 	def parce_function(self) -> None:
-		if "--function_definition" not in self.prompt_list_file:
+		if "--functions_definition" not in self.prompt_list_file:
 			func_path = "data/input/functions_definition.json"
 		i = 0
 		for _ in self.prompt_list_file:

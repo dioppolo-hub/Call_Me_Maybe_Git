@@ -8,6 +8,23 @@ from Gen_model import generate_args_with_retry, generate_func_name, extra_semant
 from Validate import validate_func_name, validate_args
 
 
+def write_json_atomically(output_file: str, data: list[Any]) -> None:
+	output_path = os.path.abspath(output_file)
+	output_dir = os.path.dirname(output_path)
+	os.makedirs(output_dir, exist_ok=True)
+	temp_path = f"{output_path}.{os.getpid()}.tmp"
+	try:
+		with open(temp_path, "w", encoding="utf-8") as f:
+			json.dump(data, f, ensure_ascii=False, indent=2, allow_nan=False)
+			f.write("\n")
+			f.flush()
+			os.fsync(f.fileno())
+		os.replace(temp_path, output_path)
+	finally:
+		if os.path.exists(temp_path):
+			os.unlink(temp_path)
+
+
 def main():
 	try:
 		parce = Parcer()
@@ -23,6 +40,7 @@ def main():
 			idx = sys.argv.index("--output")
 			if idx + 1 < len(sys.argv):
 				output_file = sys.argv[idx + 1]
+		write_json_atomically(output_file, updated_prompts)
 		for index, prompt_item in enumerate(prompt):
 			if not isinstance(prompt_item, dict):
 				raise ValueError(f"il prompt {index} non e' un oggetto JSON")
@@ -48,7 +66,7 @@ def main():
 			heuristic_errors = extra_semantic_heuristic(request, func_name, args)
 			if not schema_ok:
 				print(f"[AVVISO] Prompt {index} ({func_name}) non valido per schema: {schema_errors}")
-			all_errors = schema_errors + heuristic_errors if retry_errors else []
+			all_errors = schema_errors + heuristic_errors
 			updated_item = dict(prompt_item)
 			updated_item.update({
 				"name": func_name,
@@ -57,9 +75,7 @@ def main():
 			if all_errors:
 				updated_item["validation_warnings"] = all_errors
 			updated_prompts.append(updated_item)
-		with open(output_file, "w", encoding="utf-8") as f:
-			json.dump(updated_prompts, f, ensure_ascii=False, indent=2)
-			f.write("\n")
+			write_json_atomically(output_file, updated_prompts)
 	except Error as error:
 		print(error)
 
