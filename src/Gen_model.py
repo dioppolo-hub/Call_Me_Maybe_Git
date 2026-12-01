@@ -1,9 +1,31 @@
-from llm_sdk import Small_LLM_Model as llm
-from Validate import validate_args
+from .llm_sdk import Small_LLM_Model as llm
+from .Validate import validate_args
 import json
 from typing import Any
 import re
 
+
+def build_token_trie(sequences: list[list[int]]) -> dict[Any, Any]:
+	trie: dict[Any, Any] = {}
+	for sequence in sequences:
+		node = trie
+		for token_id in sequence:
+			node = node.setdefault(token_id, {})
+		node[None] = {}
+	return trie
+
+def allowed_next_tokens(trie: dict[Any, Any], generated_ids: list[int]) -> tuple[set[int], bool]:
+	node = trie
+	for token_id in generated_ids:
+		if token_id not in node:
+			return (set(), False)
+		node = node[token_id]
+	is_complete = None in node
+	allowed = {
+		token_id for token_id in node
+		if isinstance(token_id, int)
+	}
+	return allowed, is_complete
 
 def generate_func_name(
 		model: llm,
@@ -13,8 +35,10 @@ def generate_func_name(
 	compact_func = [
 		{"name": f.get("name"), "description": f.get("description", "")}
 		for f in func
-		if isinstance(f, dict) and "name" in f
+		if isinstance(f, dict) and isinstance(f.get("name"), str)
 	]
+	if not compact_func:
+		raise ValueError("Non ci sono funzioni valide disponibili")
 	context = (
 		"Scegli la funzione piu' adatta alla richiesta. "
 		'Rispondi con JSOn nel formato {"name": "nome_funzione"}".\n'
@@ -22,24 +46,52 @@ def generate_func_name(
 		f"Richiesta: {request}\n"
 		"Nome:"
 	)
-	token_ids = model.encode(context)[0].tolist()
-	generated_ids = []
+	context_ids = model.encode(context)[0].tolist()
+	sequences: list[list[int]] = []
 	valid_names = {item["name"] for item in compact_func}
-	for _ in range(64):
-		logits = model.get_logits_from_input_ids(token_ids + generated_ids)
-		next_id = max(range(len(logits)), key=logits.__getitem__)
+	for name in valid_names:
+		completition = json.dumps(
+			{"name": name},
+			ensure_ascii=False,
+		)
+		combined_ids = model.encode(context + completition)[0].tolist()
+		if combined_ids[:len(context_ids)] != context_ids:
+			raise RuntimeError(
+				"La tokenizzazione del completamento modifica il prompt"
+			)
+		sequence = combined_ids[len(context_ids):]
+		if not sequence:
+			raise RuntimeError(
+				f"Completamento vuoto per la funzione {name}"
+			)
+		sequences.append(sequence)
+	trie = build_token_trie(sequences)
+	generated_ids: list[int] = []
+	max_steps = max(len(sequence) for sequence in sequences)
+	for _ in range(max_steps + 1):
+		allowed, is_complete = allowed_next_tokens(trie, generated_ids)
+		if is_complete:
+			try:
+				result = json.loads(model.decode(generated_ids))
+			except json.JSONDecodeError:
+				raise RuntimeError(
+					"Il completamento vincolato non e' un json valido"
+				)
+			name = result.get("name")
+			if name not in valid_names:
+				raise RuntimeError(
+					f"Il completamento contiene un nome non valido: {name}"
+				)
+			return name
+		if not allowed:
+			raise RuntimeError(
+				"Nessun token valido puo' continuare il nome della funzione"
+			)
+		logits = model.get_logits_from_input_ids(context_ids + generated_ids)
+		next_id = max(allowed, key=logits.__getitem__)
 		generated_ids.append(next_id)
-		text = model.decode(generated_ids)
-		if "}" in text:
-			match = re.search(r'"name"\s*:\s*"([^"]+)"', text)
-			if match:
-				name = match.group(1)
-				if name not in valid_names:
-					raise ValueError(f"Funzione non disponibile: {name}")
-				return name
 	raise RuntimeError(
-		"Il modello non ha identificato una funzione. Testo:"
-		f"{model.decode(generated_ids)}"
+		"Generazione del nome della funzione troppo lunga"
 	)
 
 def build_args_prompt(request: str, func: dict[str, Any], error_feedback: list[str] | None = None) -> str:

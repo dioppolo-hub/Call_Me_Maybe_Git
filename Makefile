@@ -7,7 +7,7 @@ install:
 	uv sync
 
 run:
-	time uv run python src/Main.py \
+	time uv run python -m src \
 	--functions_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
 
 debug:

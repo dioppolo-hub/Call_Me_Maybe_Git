@@ -23,7 +23,7 @@ class Parcer(BaseModel):
 			func_path = "data/input/functions_definition.json"
 		i = 0
 		for _ in self.prompt_list_file:
-			if self.prompt_list_file[i].startswith("--function_definition"):
+			if self.prompt_list_file[i].startswith("--functions_definition"):
 				func_path = self.prompt_list_file[i + 1]
 			i += 1
 		try:

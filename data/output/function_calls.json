@@ -3,16 +3,16 @@
     "prompt": "What is the sum of 2 and 3?",
     "name": "fn_add_numbers",
     "arguments": {
-      "a": 2,
-      "b": 3
+      "b": 3,
+      "a": 2
     }
   },
   {
     "prompt": "What is the sum of 265 and 345?",
     "name": "fn_add_numbers",
     "arguments": {
-      "a": 265,
-      "b": 345
+      "b": 345,
+      "a": 265
     }
   },
   {
@@ -61,27 +61,27 @@
     "prompt": "Replace all numbers in \"Hello 34 I'm 233 years old\" with NUMBERS",
     "name": "fn_substitute_string_with_regex",
     "arguments": {
-      "replacement": "NUMBERS",
       "source_string": "Hello 34 I'm 233 years old",
-      "regex": "\\d+"
+      "regex": "\\d+",
+      "replacement": "NUMBERS"
     }
   },
   {
     "prompt": "Replace all vowels in 'Programming is fun' with asterisks",
     "name": "fn_substitute_string_with_regex",
     "arguments": {
-      "replacement": "*",
       "source_string": "Programming is fun",
-      "regex": "[AEIOUaeiou]"
+      "regex": "[AEIOUaeiou]",
+      "replacement": "*"
     }
   },
   {
     "prompt": "Substitute the word 'cat' with 'dog' in 'The cat sat on the mat with another cat'",
     "name": "fn_substitute_string_with_regex",
     "arguments": {
-      "replacement": "dog",
       "source_string": "The cat sat on the mat with another cat",
-      "regex": "cat"
+      "regex": "cat",
+      "replacement": "dog"
     }
   }
 ]

@@ -1,6 +1,4 @@
 from typing import Any
-from llm_sdk import Small_LLM_Model as llm
-import json
 
 
 def matches_json_type(value: Any, expected_type: str | None) -> bool:
