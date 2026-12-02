@@ -23,6 +23,7 @@ disallow_untyped_defs = true
 strict = true
 warn_return_any = true
 warn_unused_ignores = true
+exclude = ["src/llm_sdk"]
 
 [tool.flake8]
 max-line-length = 80
@@ -32,3 +33,7 @@ exclude = [
 	"build",
 	"dist",
 ]
+
+[[tool.mypy.overrides]]
+module = ["src.llm_sdk", "src.llm_sdk.*"]
+follow_imports = "skip"

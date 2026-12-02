@@ -24,13 +24,14 @@ lint-strict: lint
 	mypy . --strict
 
 flake8:
-	flake8 .
+	flake8 . --extend-exclude=.venv,src/llm_sdk
 
 mypy:
 	mypy . --warn-return-any \
 	--warn-unused-ignores \
 	--ignore-missing-imports \
 	--disallow-untyped-defs \
+	--exclude 'src/llm_sdk/*' \
 	--check-untyped-defs
 
 .PHONY: lint mypy flake8 run clean install debug lint-strict

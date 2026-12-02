@@ -5,7 +5,7 @@ from .Gen_model import (generate_args_with_retry,
                         generate_func_name,
                         extra_semantic_heuristic,
                         normalize_args,
-)
+                        )
 from .Validate import validate_func_name, validate_args
 import os
 import json
@@ -29,12 +29,12 @@ def write_json_atomically(output_file: str, data: list[Any]) -> None:
             os.unlink(temp_path)
 
 
-def main():
+def main() -> None:
     try:
         parce = Parcer()
         model = llm()
         prompt, function = parce.parce()
-        updated_prompts = []
+        updated_prompts: list[dict[Any, str]] = []
         script_dir = os.path.dirname(os.path.abspath(__file__))
         project_dir = os.path.dirname(script_dir)
         output_dir = os.path.join(project_dir, "data", "output")
@@ -50,7 +50,9 @@ def main():
                 raise ValueError(f"il prompt {index} non e' un oggetto JSON")
             request = prompt_item.get("prompt")
             if not isinstance(request, str):
-                raise ValueError(f"il prompt {index} non contiene testo valido")
+                raise ValueError(
+                    f"il prompt {index} non contiene testo valido"
+                    )
             func_name = generate_func_name(model, request, function)
             name_ok, name_msg = validate_func_name(func_name, function)
             if not name_ok:
@@ -64,12 +66,18 @@ def main():
             )
             if selected_func is None:
                 raise ValueError(f"Funzione non trovata: {func_name}")
-            args, retry_errors = generate_args_with_retry(model, request, selected_func)
+            args, _ = generate_args_with_retry(model, request, selected_func)
             args = normalize_args(request, func_name, args)
             schema_ok, schema_errors = validate_args(args, selected_func)
-            heuristic_errors = extra_semantic_heuristic(request, func_name, args)
+            heuristic_errors = extra_semantic_heuristic(
+                request,
+                func_name, args
+                )
             if not schema_ok:
-                print(f"[AVVISO] Prompt {index} ({func_name}) non valido per schema: {schema_errors}")
+                raise ValueError(
+                    f"[AVVISO] Prompt {index} ({func_name}"
+                    f"non valido per schema: {schema_errors}"
+                    )
             all_errors = schema_errors + heuristic_errors
             updated_item = dict(prompt_item)
             updated_item.update({
