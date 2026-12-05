@@ -10,10 +10,10 @@ class Error(Exception):
 
 class Parcer(BaseModel):
 	prompt_list_file: list[str] = sys.argv
-	prompt_list: list[str] = []
-	function_list: list[dict[Any, str]] = []
+	prompt_list: list[dict[Any, str]] = Field(default_factory=list)
+	function_list: list[dict[Any, str]] = Field(default_factory=list)
 
-	def parce(self) -> tuple[list[str], list[dict[Any, str]]]:
+	def parce(self) -> tuple[list[dict[Any, str]], list[dict[Any, str]]]:
 		self.parce_prompt()
 		self.parce_function()
 		return (self.prompt_list, self.function_list)
