@@ -4,11 +4,11 @@ INPUT ?= data/input/function_calling_tests.json
 OUTPUT ?= data/output/function_calls.json
 
 install:
-	uv sync --locked
+	uv sync
 
 run:
-	uv run python src/Main.py \
-	--function_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
+	time uv run python -m src \
+	--functions_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
 
 debug:
 	$(PYTHON) -m pdb src/Main.py
@@ -24,13 +24,14 @@ lint-strict: lint
 	mypy . --strict
 
 flake8:
-	flake8 .
+	flake8 . --extend-exclude=.venv,src/llm_sdk
 
 mypy:
 	mypy . --warn-return-any \
 	--warn-unused-ignores \
 	--ignore-missing-imports \
 	--disallow-untyped-defs \
+	--exclude 'src/llm_sdk/*' \
 	--check-untyped-defs
 
 .PHONY: lint mypy flake8 run clean install debug lint-strict
