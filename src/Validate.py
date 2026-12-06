@@ -18,7 +18,15 @@ def matches_json_type(value: Any, expected_type: str | None) -> bool:
         return isinstance(value, dict)
     return True
 
-
+"""Questa funzione estrae dalla definizione della funzione il
+dizionario dei parametri e la lista di quelli obbligatori:
+se parameters non è un dizionario restituisce vuoto.
+Quando è presente un dizionario properties, recupera quello e
+la lista required assicurandosi che sia una lista;
+altrimenti esclude le chiavi descrittive o strutturali standard,
+tratta le altre voci di parameters come proprietà dei parametri
+e considera obbligatorie tutte le relative chiavi,
+restituendo infine proprietà e campi obbligatori."""
 def get_param_schema(
         func_def: dict[str, Any]
 ) -> tuple[dict[str, Any], list[str]]:
@@ -36,6 +44,16 @@ def get_param_schema(
     return properties, list(properties.keys())
 
 
+"""Questa funzione verifica che il nome
+della funzione sia valido prima di usarlo:
+prima controlla che sia una stringa non vuota,
+poi raccoglie in un insieme tutti i nomi validi
+presenti nelle funzioni disponibili e infine
+controlla che il nome richiesto faccia parte di
+quell'elenco. Se non è valido o non esiste,
+restituisce False insieme a un messaggio che
+indica anche le opzioni ammesse; se va tutto bene,
+restituisce True e 'OK'."""
 def validate_func_name(
         func_name: str,
         available_funcs: list[dict[str, Any]]
@@ -55,6 +73,17 @@ def validate_func_name(
     return (True, "OK")
 
 
+"""Questa funzione valida gli argomenti generati
+rispetto allo schema della funzione:
+prima controlla che args sia un dizionario,
+poi estrae proprietà e campi obbligatori
+con get_param_schema. Verifica che tutti i
+parametri obbligatori siano presenti e non nulli,
+che non ci siano parametri inattesi non previsti
+dallo schema e che i valori non nulli rispettino
+il tipo JSON atteso tramite matches_json_type.
+Alla fine restituisce True se non ci sono errori,
+insieme alla lista degli eventuali errori raccolti."""
 def validate_args(
         args: Any,
         func_def: dict[str, Any]

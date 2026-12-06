@@ -32,6 +32,23 @@ def allowed_next_tokens(
     return allowed, is_complete
 
 
+"""Questa funzione serve a far scegliere al modello il nome
+della funzione più adatta alla richiesta dell'utente,
+ma impedendogli di inventare nomi o produrre JSON malformati.
+Prima filtra le funzioni tenendo solo nome e descrizione
+e costruisce il prompt con la richiesta, trasformandolo in token.
+Poi, per ogni funzione valida, genera la stringa JSON attesa,
+la tokenizza insieme al prompt e ricava la sequenza esatta
+di token che rappresenta quel completamento,
+verificando che la tokenizzazione del prompt non cambi.
+Queste sequenze vengono inserite in un trie: a ogni passo del ciclo,
+il codice chiede al trie quali sono gli unici token ammessi
+a quel punto, calcola i logits del modello e sceglie il
+token consentito con punteggio più alto.
+Appena la sequenza è completa, decodifica i token, legge il JSON,
+verifica che il nome sia davvero tra quelli validi e lo restituisce;
+se qualcosa non torna o si supera il numero massimo di passi,
+solleva un errore."""
 def generate_func_name(
         model: llm,
         request: str,
@@ -248,7 +265,17 @@ def generate_args(
         f"{model.decode(generated_ids)}"
     )
 
-
+"""Questa funzione genera gli argomenti per la"
+"funzione scelta fino a due tentativi:"
+"al primo giro chiama generate_args senza feedback,"
+"poi controlla sia lo schema sia la coerenza"
+"semantica. Se non ci sono errori restituisce"
+"subito gli argomenti; altrimenti riprova una"
+"seconda volta passando a generate_args gli"
+"errori di schema del primo tentativo come"
+"feedback per far correggere il modello,"
+"e alla fine restituisce gli argomenti ottenuti"
+"insieme agli eventuali errori di schema residui."""
 def generate_args_with_retry(
         model: llm,
         request: str,
@@ -274,6 +301,7 @@ def generate_args_with_retry(
     return args, errors
 
 
+"Questa funzione normalizza gli argomenti generati dal modello applicando regole specifiche per alcune funzioni: prima copia il dizionario args per non alterare l'originale, poi per fn_substitute_string_with_regex imposta regex o replacement standard quando nella richiesta compaiono frasi chiave come 'all numbers' o 'with asterisks', e infine per fn_greet allinea la capitalizzazione del nome a quella presente nella richiesta originale ripulendo la punteggiatura; alla fine restituisce il dizionario aggiornato."
 def normalize_args(
         request: str,
         func_name: str,

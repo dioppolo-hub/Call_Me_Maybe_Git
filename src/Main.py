@@ -39,7 +39,7 @@ def main() -> None:
         project_dir = os.path.dirname(script_dir)
         output_dir = os.path.join(project_dir, "data", "output")
         os.makedirs(output_dir, exist_ok=True)
-        output_file = os.path.join(output_dir, "function_calls.join")
+        output_file = os.path.join(output_dir, "function_calls.json")
         if "--output" in sys.argv:
             idx = sys.argv.index("--output")
             if idx + 1 < len(sys.argv):
