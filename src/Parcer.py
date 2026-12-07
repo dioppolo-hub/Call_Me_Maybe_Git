@@ -1,22 +1,22 @@
 import sys
 import json
 from typing import Any
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class Error(Exception):
     pass
 
 
-class Parcer(BaseModel):
-	prompt_list_file: list[str] = sys.argv
-	prompt_list: list[dict[Any, str]] = Field(default_factory=list)
-	function_list: list[dict[Any, str]] = Field(default_factory=list)
+class Parser(BaseModel):
+    prompt_list_file: list[str] = sys.argv
+    prompt_list: list[dict[Any, str]] = Field(default_factory=list)
+    function_list: list[dict[Any, str]] = Field(default_factory=list)
 
-	def parce(self) -> tuple[list[dict[Any, str]], list[dict[Any, str]]]:
-		self.parce_prompt()
-		self.parce_function()
-		return (self.prompt_list, self.function_list)
+    def parce(self) -> tuple[list[dict[Any, str]], list[dict[Any, str]]]:
+        self.parce_prompt()
+        self.parce_function()
+        return (self.prompt_list, self.function_list)
 
     def parce_function(self) -> None:
         if "--functions_definition" not in self.prompt_list_file:

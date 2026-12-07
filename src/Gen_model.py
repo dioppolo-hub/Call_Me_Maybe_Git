@@ -2,6 +2,7 @@ from .llm_sdk import Small_LLM_Model as llm
 from .Validate import validate_args
 import json
 from typing import Any
+from .Parcer import Error
 import re
 
 
@@ -49,6 +50,8 @@ Appena la sequenza è completa, decodifica i token, legge il JSON,
 verifica che il nome sia davvero tra quelli validi e lo restituisce;
 se qualcosa non torna o si supera il numero massimo di passi,
 solleva un errore."""
+
+
 def generate_func_name(
         model: llm,
         request: str,
@@ -136,6 +139,10 @@ def build_args_prompt(
             + " SOLO i dati di input richiesti.\n\n"
         )
     return (
+        "Estrai valori brevi e letterali senza "
+        "ripetere frasi o pattern.\n"
+        "Chiudi subito ogni stringa JSON con '\"' appena "
+        "terminato il valore.\n"
         "Estrai dalla richiesta SOLO i valori di"
         " INPUT da passare alla funzione.\n"
         "NON eseguire il calcolo o la trasformazione:"
@@ -171,10 +178,18 @@ def extra_semantic_heuristic(
             and f"greet {val.lower()}" not in req_lower
         ):
             issues.append(
-                f"Il parametro 'name' ({val}) sembra"
+                f"Il parametro 'name' ({val}) sembra "
                 "il comando/saluto e non il nome della persona"
                 )
     if func_name == "fn_substitute_string_with_regex":
+        for field_name in ("source_string", "regex"):
+            field_val = args.get(field_name)
+            if isinstance(field_val, str) and has_repetition_loop(field_val):
+                issues.append(
+                    f"il campo {field_name} contiene una ripetizione in loop: "
+                    "estrai solo il valore esatto dalla richiesta"
+                    "senza ripeterlo."
+                )
         src = args.get("source_string")
         regex_val = args.get("regex")
         repl_val = args.get("replacement")
@@ -221,49 +236,205 @@ def extra_semantic_heuristic(
     return issues
 
 
+def validate_flat_schema(func: dict[str, Any]) -> dict[str, str]:
+    SUPP_FLAT_TYPES = {"string", "number"}
+    if not isinstance(func, dict):
+        raise ValueError("La definizione della funzione deve essere un dict")
+    parameters = func.get("parameters")
+    if not isinstance(parameters, dict):
+        raise ValueError(
+            "Lo schema dei parametri deve essere un dict per flat oject"
+        )
+    flat_types: dict[str, str] = {}
+    for param_name, param_spec in parameters.items():
+        if not isinstance(param_name, str) or not param_name:
+            raise ValueError(
+                f"Nome parametro non valido o non stringa: {param_name}"
+            )
+        if not isinstance(param_spec, dict):
+            raise ValueError(
+                f"la definizione del parametro {param_name}"
+                "deve essere un dict"
+            )
+        param_type = param_spec.get("type")
+        if (
+            not isinstance(param_type, str)
+            or param_type not in SUPP_FLAT_TYPES
+        ):
+            raise Error(
+                f"tipo non supportato di {param_type}"
+            )
+        flat_types[param_name] = param_type
+    return flat_types
+
+
+def generate_number_value(
+        model: llm,
+        base_ids: list[int],
+        end_token_str: str
+) -> str:
+    NUM_PREFIX = re.compile(r"^-?(?:\d+(?:\.\d*)?|\.\d+)?(?:[eE][+-]?\d*)?$")
+    gen_ids: list[int] = []
+    for _ in range(24):
+        logits = model.get_logits_from_input_ids(base_ids + gen_ids)
+        top_ids = sorted(
+            range(len(logits)), key=logits.__getitem__, reverse=True
+            )[:128]
+        current_text = model.decode(gen_ids)
+        chosen = None
+        for tid in top_ids:
+            cand = model.decode(gen_ids + [tid])
+            added = cand[len(current_text):]
+            if not added:
+                continue
+            stripped = cand.strip()
+            if stripped.endswith(end_token_str):
+                num_part = stripped[:-len(end_token_str)].strip()
+                if num_part and re.fullmatch(
+                    r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?", num_part
+                ):
+                    return num_part
+            if NUM_PREFIX.fullmatch(stripped):
+                chosen = tid
+                break
+        if chosen is None:
+            raise RuntimeError(
+                f"Impossibile completare un num valido {current_text}"
+                )
+        gen_ids.append(chosen)
+    raise RuntimeError(
+        "Numero troppo lungo"
+    )
+
+
+def is_unescaped_closing_quote(s: str) -> bool:
+    if not s.endswith('"'):
+        return False
+    backslashes = 0
+    idx = len(s) - 2
+    while idx >= 0 and s[idx] == "\\":
+        backslashes += 1
+        idx -= 1
+    return backslashes % 2 == 0
+
+
+def has_repetition_loop(text: str) -> bool:
+    if len(text) < 12:
+        return False
+    if re.search(r"(.{6,})\1", text):
+        return True
+    if text.count("cat.*") >= 2:
+        return True
+    return False
+
+
+def try_close_string(raw_inner: str) -> tuple[bool, str]:
+    cleaned = raw_inner
+    if (
+        cleaned.endswith("\\")
+        and not is_unescaped_closing_quote(cleaned + '"')
+    ):
+        cleaned = cleaned[:-1]
+        try:
+            return True, json.loads('"' + cleaned + '"')
+        except json.JSONDecodeError:
+            return False, ""
+
+
+def penalize_repeated_tokens(logits: list[float], gen_ids: list[int], penalty: float = 1.5) -> list[float]:
+    if not gen_ids or penalty <= 1.0:
+        return logits
+    adjusted = list(logits)
+    for tid in set(gen_ids):
+        val = adjusted[tid]
+        adjusted[tid] = val / penalty if val > 0 else val * penalty
+    return adjusted
+
+
+def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 24) -> str:
+    gen_ids: list[int] = []
+    for _ in range(max_tokens):
+        raw_logits = model.get_logits_from_input_ids(base_ids + gen_ids)
+        logits = penalize_repeated_tokens(raw_logits, gen_ids, penalty=1.5)
+        top_ids = sorted(
+            range(len(logits)), key=logits.__getitem__, reverse=True
+            )[:32]
+        current_text = model.decode(gen_ids)
+        chosen = None
+        for tid in top_ids:
+            cand = model.decode(gen_ids + [tid])
+            if "\n" in cand or "\r" in cand:
+                continue
+            if is_unescaped_closing_quote(cand):
+                try:
+                    return json.loads('"' + cand)
+                except json.JSONDecodeError:
+                    continue
+            test_str = (
+                cand + '\\"'
+                if cand.endswith("\\")
+                and not is_unescaped_closing_quote(cand + '"')
+                else cand + '"'
+            )
+            try:
+                json.loads('"' + test_str)
+                chosen = tid
+                break
+            except json.JSONDecodeError:
+                continue
+        if chosen is None:
+            raise RuntimeError(
+                f"Impossibile completare una stringa valida {current_text}"
+            )
+        gen_ids.append(chosen)
+    final_text = model.decode(gen_ids).replace("\n", "").replace("\r", "")
+    if final_text.endswith("\\") and not is_unescaped_closing_quote(final_text + '"'):
+        final_text = final_text[:-1]
+    try:
+        return json.loads('"' + final_text + '"')
+    except json.JSONDecodeError:
+        return final_text
+
+
 def generate_args(
         model: llm,
         request: str,
         func: dict[str, Any],
         error_feedback: list[str] | None = None
 ) -> dict[str, Any]:
-    parameters = func.get("parameters", {})
-    expected = set(parameters)
+    flat_types = validate_flat_schema(func)
+    if not flat_types:
+        return {}
     context = build_args_prompt(request, func, error_feedback)
-    token_ids = model.encode(context)[0].tolist()
-    generated_ids: list[int] = []
-    decoder = json.JSONDecoder()
-    for _ in range(64):
-        logits = model.get_logits_from_input_ids(token_ids + generated_ids)
-        next_id = max(range(len(logits)), key=logits.__getitem__)
-        generated_ids.append(next_id)
-        text = model.decode(generated_ids)
-        start = text.find("{")
-        if start == -1:
-            continue
-        try:
-            arguments, _ = decoder.raw_decode(text, start)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(arguments, dict):
-            raise ValueError("Gli argomenti generati non sono un oggetto JSON")
-        expected = set(func.get("parameters", {}))
-        missing = expected - set(arguments)
-        if missing:
-            raise ValueError(
-                f"Parametri mancanti: {missing}\n"
-                f"Argomenti generati: {arguments}\n"
-                f"Testo prodotto: {text}"
-            )
-        arguments = {
-            key: arguments[key]
-            for key in expected
-        }
-        return arguments
-    raise RuntimeError(
-        "Il modello non ha identificato una funzione. Testo:"
-        f"{model.decode(generated_ids)}"
-    )
+    result: dict[str, Any] = {}
+    keys = list(flat_types.keys())
+    prefix_str = "{"
+    for idx, key in enumerate(keys):
+        is_last = idx == len(keys) - 1
+        end_sep = "}" if is_last else ","
+        param_type = flat_types[key]
+        if param_type == "string":
+            prefix_str += f'"{key}": "'
+            base_ids = model.encode(context + prefix_str)[0].tolist()
+            max_tok = 10 if(func.get("name") == "fn_substitute_string_with_regex"
+                and key in {"regex", "replacement"}) else 24
+            val = generate_string_value(model, base_ids, max_tok)
+            result[key] = val
+            encoded_val = json.dumps(val, ensure_ascii=False)
+            prefix_str += encoded_val[1:]
+            if not is_last:
+                prefix_str += ", "
+        elif param_type == "number":
+            prefix_str += f'"{key}": '
+            base_ids = model.encode(context + prefix_str)[0].tolist()
+            raw_num = generate_number_value(model, base_ids, end_sep)
+            if "." in raw_num or "e" in raw_num.lower():
+                result[key] = float(raw_num)
+            else:
+                result[key] = int(raw_num)
+            prefix_str += raw_num + ("" if is_last else ", ")
+    return result
+
 
 """Questa funzione genera gli argomenti per la"
 "funzione scelta fino a due tentativi:"
@@ -276,6 +447,8 @@ def generate_args(
 "feedback per far correggere il modello,"
 "e alla fine restituisce gli argomenti ottenuti"
 "insieme agli eventuali errori di schema residui."""
+
+
 def generate_args_with_retry(
         model: llm,
         request: str,
@@ -297,11 +470,20 @@ def generate_args_with_retry(
         errors = schema_errors + semantic_errors
         if not errors:
             return args, []
-        errors = schema_errors
     return args, errors
 
 
-"Questa funzione normalizza gli argomenti generati dal modello applicando regole specifiche per alcune funzioni: prima copia il dizionario args per non alterare l'originale, poi per fn_substitute_string_with_regex imposta regex o replacement standard quando nella richiesta compaiono frasi chiave come 'all numbers' o 'with asterisks', e infine per fn_greet allinea la capitalizzazione del nome a quella presente nella richiesta originale ripulendo la punteggiatura; alla fine restituisce il dizionario aggiornato."
+"Questa funzione normalizza gli argomenti generati dal modello"
+"applicando regole specifiche per alcune funzioni: prima copia il"
+"dizionario args per non alterare l'originale, poi per"
+"fn_substitute_string_with_regex imposta regex o replacement"
+"standard quando nella richiesta compaiono frasi chiave come"
+"'all numbers' o 'with asterisks', e infine per fn_greet allinea"
+"la capitalizzazione del nome a quella presente nella richiesta"
+"originale ripulendo la punteggiatura; alla fine restituisce il"
+"dizionario aggiornato."
+
+
 def normalize_args(
         request: str,
         func_name: str,
@@ -320,6 +502,15 @@ def normalize_args(
             fixed["regex"] = "[AEIOUaeiou]"
         if "with asterisks" in request_lower:
             fixed["replacement"] = "*"
+        m_sub = re.search(
+        r"substitute\s+(?:the\s+word\s+)?'([^']+)'\s+with\s+'([^']+)'\s+in\s+'([^']+)'",
+        request,
+        flags=re.IGNORECASE,
+        )
+        if m_sub:
+            fixed["regex"] = m_sub.group(1)
+            fixed["replacement"] = m_sub.group(2)
+            fixed["source_string"] = m_sub.group(3)
     if func_name == "fn_greet" and isinstance(fixed.get("name"), str):
         name_val = fixed["name"]
         for word in request.split():

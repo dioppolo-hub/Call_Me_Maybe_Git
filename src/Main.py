@@ -1,4 +1,4 @@
-from .Parcer import Error, Parcer
+from .Parcer import Error, Parser
 from .llm_sdk import Small_LLM_Model as llm
 from typing import Any
 from .Gen_model import (generate_args_with_retry,
@@ -10,6 +10,17 @@ from .Validate import validate_func_name, validate_args
 import os
 import json
 import sys
+
+
+"Questa funzione salva i dati in JSON in modo"
+"atomico per evitare file parziali o corrotti in"
+"caso di crash: ricava il percorso assoluto, crea"
+"la cartella di destinazione se manca e apre un file"
+"temporaneo nella stessa cartella includendo il PID del"
+"processo per evitare conflitti paralleli. Scrive il JSON"
+"in UTF-8, svuota i buffer con flush e os.fsync, sostituisce"
+"il file finale con os.replace e nel blocco finally elimina"
+"l'eventuale file temporaneo residuo."
 
 
 def write_json_atomically(output_file: str, data: list[Any]) -> None:
@@ -31,10 +42,10 @@ def write_json_atomically(output_file: str, data: list[Any]) -> None:
 
 def main() -> None:
     try:
-        parce = Parcer()
+        parce = Parser()
         model = llm()
         prompt, function = parce.parce()
-        updated_prompts: list[dict[Any, str]] = []
+        updated_prompts: list[dict[str, Any]] = []
         script_dir = os.path.dirname(os.path.abspath(__file__))
         project_dir = os.path.dirname(script_dir)
         output_dir = os.path.join(project_dir, "data", "output")
@@ -47,16 +58,16 @@ def main() -> None:
         write_json_atomically(output_file, updated_prompts)
         for index, prompt_item in enumerate(prompt):
             if not isinstance(prompt_item, dict):
-                raise ValueError(f"il prompt {index} non e' un oggetto JSON")
+                raise Error(f"il prompt {index} non e' un oggetto JSON")
             request = prompt_item.get("prompt")
             if not isinstance(request, str):
-                raise ValueError(
+                raise Error(
                     f"il prompt {index} non contiene testo valido"
                     )
             func_name = generate_func_name(model, request, function)
             name_ok, name_msg = validate_func_name(func_name, function)
             if not name_ok:
-                raise ValueError(name_msg)
+                raise Error(name_msg)
             selected_func = next(
                 (
                     item for item in function
@@ -65,7 +76,7 @@ def main() -> None:
                 None,
             )
             if selected_func is None:
-                raise ValueError(f"Funzione non trovata: {func_name}")
+                raise Error(f"Funzione non trovata: {func_name}")
             args, _ = generate_args_with_retry(model, request, selected_func)
             args = normalize_args(request, func_name, args)
             schema_ok, schema_errors = validate_args(args, selected_func)
@@ -74,12 +85,12 @@ def main() -> None:
                 func_name, args
                 )
             if not schema_ok:
-                raise ValueError(
+                raise Error(
                     f"[AVVISO] Prompt {index} ({func_name}"
                     f"non valido per schema: {schema_errors}"
                     )
             all_errors = schema_errors + heuristic_errors
-            updated_item = dict(prompt_item)
+            updated_item: dict[str, Any] = dict(prompt_item)
             updated_item.update({
                 "name": func_name,
                 "arguments": args,
