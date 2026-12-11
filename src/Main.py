@@ -3,7 +3,6 @@ from .llm_sdk import Small_LLM_Model as llm
 from typing import Any
 from .Gen_model import (generate_args_with_retry,
                         generate_func_name,
-                        extra_semantic_heuristic,
                         normalize_args,
                         )
 from .Validate import validate_func_name, validate_args
@@ -12,18 +11,16 @@ import json
 import sys
 
 
-"Questa funzione salva i dati in JSON in modo"
-"atomico per evitare file parziali o corrotti in"
-"caso di crash: ricava il percorso assoluto, crea"
-"la cartella di destinazione se manca e apre un file"
-"temporaneo nella stessa cartella includendo il PID del"
-"processo per evitare conflitti paralleli. Scrive il JSON"
-"in UTF-8, svuota i buffer con flush e os.fsync, sostituisce"
-"il file finale con os.replace e nel blocco finally elimina"
-"l'eventuale file temporaneo residuo."
-
-
 def write_json_atomically(output_file: str, data: list[Any]) -> None:
+    """Questa funzione salva i dati in JSON in modo
+    atomico per evitare file parziali o corrotti in
+    caso di crash: ricava il percorso assoluto, crea
+    la cartella di destinazione se manca e apre un file
+    temporaneo nella stessa cartella includendo il PID del
+    processo per evitare conflitti paralleli. Scrive il JSON
+    in UTF-8, svuota i buffer con flush e os.fsync, sostituisce
+    il file finale con os.replace e nel blocco finally elimina
+    l'eventuale file temporaneo residuo."""
     output_path = os.path.abspath(output_file)
     output_dir = os.path.dirname(output_path)
     os.makedirs(output_dir, exist_ok=True)
@@ -50,7 +47,7 @@ def main() -> None:
         project_dir = os.path.dirname(script_dir)
         output_dir = os.path.join(project_dir, "data", "output")
         os.makedirs(output_dir, exist_ok=True)
-        output_file = os.path.join(output_dir, "function_calls.json")
+        output_file = os.path.join(output_dir, "function_calling_results.json")
         if "--output" in sys.argv:
             idx = sys.argv.index("--output")
             if idx + 1 < len(sys.argv):
@@ -80,24 +77,17 @@ def main() -> None:
             args, _ = generate_args_with_retry(model, request, selected_func)
             args = normalize_args(request, func_name, args)
             schema_ok, schema_errors = validate_args(args, selected_func)
-            heuristic_errors = extra_semantic_heuristic(
-                request,
-                func_name, args
-                )
             if not schema_ok:
                 raise Error(
                     f"[AVVISO] Prompt {index} ({func_name}"
-                    f"non valido per schema: {schema_errors}"
+                    f" non valido per schema: {schema_errors}"
                     )
-            all_errors = schema_errors + heuristic_errors
-            updated_item: dict[str, Any] = dict(prompt_item)
-            updated_item.update({
+            updated_item: dict[str, Any] = {
+                "prompt": request,
                 "name": func_name,
-                "arguments": args,
-            })
-            if all_errors:
-                updated_item["validation_warnings"] = all_errors
+                "parameters": args,
+            }
             updated_prompts.append(updated_item)
             write_json_atomically(output_file, updated_prompts)
-    except Error as error:
-        print(error)
+    except Exception as error:
+        raise Error(f"[Errore]- {error}")

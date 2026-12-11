@@ -1,21 +1,30 @@
 PYTHON := python3
+CACHE_ROOT := $(CURDIR)/.cache
+
+export UV_PROJECT_ENVIRONMENT := $(CURDIR)/.venv
+export UV_CACHE_DIR := $(CACHE_ROOT)/uv
+export HF_HOME := $(CACHE_ROOT)/huggingface
+export XDG_CACHE_HOME := $(CACHE_ROOT)
+export TMPDIR := $(CACHE_ROOT)/tmp
 FUNC_DEF ?= data/input/functions_definition.json
 INPUT ?= data/input/function_calling_tests.json
-OUTPUT ?= data/output/function_calls.json
+OUTPUT ?= data/output/function_calling_results.json
 
 install:
+	mkdir -p "$(UV_CACHE_DIR)" "$(HF_HOME)" "$(TMPDIR)"
 	uv sync
 
 run:
-	mkdir -p "$(CURDIR)/.cache/huggingface"
-	export HF_HOME="$(CURDIR)/.cache/huggingface"; \
-	time uv run python -m src \
+	time uv run --no-sync python -m src \
 		--functions_definition $(FUNC_DEF) \
 		--input $(INPUT) \
 		--output $(OUTPUT)
 
 debug:
-	$(PYTHON) -m pdb src/Main.py
+	uv run --no-sync python -m pdb -m src \
+		--functions_definition $(FUNC_DEF) \
+		--input $(INPUT) \
+		--output $(OUTPUT)
 
 clean:
 	find . -type d -name "__pycache__" -exec rm -rf {} +
@@ -28,7 +37,7 @@ lint-strict: lint
 	mypy . --strict
 
 flake8:
-	flake8 . --extend-exclude=.venv,src/llm_sdk
+	flake8 src --extend-exclude=.venv,src/llm_sdk
 
 mypy:
 	mypy . --warn-return-any \

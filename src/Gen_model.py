@@ -7,6 +7,11 @@ import re
 
 
 def build_token_trie(sequences: list[list[int]]) -> dict[Any, Any]:
+    """Costruisce un prefisso-albero (trie) a partire da sequenze di token ID.
+    Ogni sequenza rappresenta un completamento valido (es. un nome di funzione
+    serializzato in token). Il nodo sentinella `None` indica la fine di una
+    sequenza completa.
+    """
     trie: dict[Any, Any] = {}
     for sequence in sequences:
         node = trie
@@ -20,6 +25,11 @@ def allowed_next_tokens(
         trie: dict[Any, Any],
         generated_ids: list[int]
 ) -> tuple[set[int], bool]:
+    """Restituisce l'insieme dei token ID ammessi al passo corrente e se la
+    sequenza gia' generata corrisponde a un completamento valido.
+    Ritorna `(set(), False)` se `generated_ids`
+    devia da qualsiasi ramo del trie.
+    """
     node = trie
     for token_id in generated_ids:
         if token_id not in node:
@@ -33,30 +43,28 @@ def allowed_next_tokens(
     return allowed, is_complete
 
 
-"""Questa funzione serve a far scegliere al modello il nome
-della funzione più adatta alla richiesta dell'utente,
-ma impedendogli di inventare nomi o produrre JSON malformati.
-Prima filtra le funzioni tenendo solo nome e descrizione
-e costruisce il prompt con la richiesta, trasformandolo in token.
-Poi, per ogni funzione valida, genera la stringa JSON attesa,
-la tokenizza insieme al prompt e ricava la sequenza esatta
-di token che rappresenta quel completamento,
-verificando che la tokenizzazione del prompt non cambi.
-Queste sequenze vengono inserite in un trie: a ogni passo del ciclo,
-il codice chiede al trie quali sono gli unici token ammessi
-a quel punto, calcola i logits del modello e sceglie il
-token consentito con punteggio più alto.
-Appena la sequenza è completa, decodifica i token, legge il JSON,
-verifica che il nome sia davvero tra quelli validi e lo restituisce;
-se qualcosa non torna o si supera il numero massimo di passi,
-solleva un errore."""
-
-
 def generate_func_name(
         model: llm,
         request: str,
         func: list[dict[str, Any]],
 ) -> str:
+    """Questa funzione serve a far scegliere al modello il nome
+    della funzione più adatta alla richiesta dell'utente,
+    ma impedendogli di inventare nomi o produrre JSON malformati.
+    Prima filtra le funzioni tenendo solo nome e descrizione
+    e costruisce il prompt con la richiesta, trasformandolo in token.
+    Poi, per ogni funzione valida, genera la stringa JSON attesa,
+    la tokenizza insieme al prompt e ricava la sequenza esatta
+    di token che rappresenta quel completamento,
+    verificando che la tokenizzazione del prompt non cambi.
+    Queste sequenze vengono inserite in un trie: a ogni passo del ciclo,
+    il codice chiede al trie quali sono gli unici token ammessi
+    a quel punto, calcola i logits del modello e sceglie il
+    token consentito con punteggio più alto.
+    Appena la sequenza è completa, decodifica i token, legge il JSON,
+    verifica che il nome sia davvero tra quelli validi e lo restituisce;
+    se qualcosa non torna o si supera il numero massimo di passi,
+    solleva un errore."""
     compact_func = [
         {"name": f.get("name"), "description": f.get("description", "")}
         for f in func
@@ -118,7 +126,9 @@ def generate_func_name(
         if len(allowed) == 1:
             next_id = next(iter(allowed))
         else:
-            logits = model.get_logits_from_input_ids(context_ids + generated_ids)
+            logits = model.get_logits_from_input_ids(
+                context_ids + generated_ids
+                )
             next_id = max(allowed, key=logits.__getitem__)
         generated_ids.append(next_id)
     raise RuntimeError(
@@ -127,6 +137,11 @@ def generate_func_name(
 
 
 def compact_param_schema(parameters: Any) -> dict[str, Any]:
+    """Riduce lo schema dei parametri a
+    una mappa compatta {nome: tipo}
+    (includendo `enum` se presente) per
+    accorciare il prompt inviato al modello.
+    """
     if not isinstance(parameters, dict):
         return {}
     raw_props = (
@@ -163,6 +178,10 @@ def build_args_prompt(
         func: dict[str, Any],
         error_feedback: list[str] | None = None
         ) -> str:
+    """Costruisce il prompt compatto per estrarre i parametri di input in JSON,
+    includendo eventuali feedback di errore dai tentativi precedenti e regole
+    specifiche per singole funzioni.
+    """
     func_name = func.get("name", "")
     func_desc = func.get("description", "")
     compact_params = compact_param_schema(func.get("parameters", {}))
@@ -207,6 +226,9 @@ def extra_semantic_heuristic(
         func_name: str,
         args: dict[str, Any]
 ) -> list[str]:
+    """Applica controlli euristici sul significato dei valori estratti rispetto
+    alla richiesta originale, restituendo eventuali segnalazioni di anomalia.
+    """
     issues: list[str] = []
     req_lower = request.lower()
     if func_name == "fn_greet" and isinstance(args.get("name"), str):
@@ -275,6 +297,11 @@ def extra_semantic_heuristic(
 
 
 def validate_flat_schema(func: dict[str, Any]) -> dict[str, str]:
+    """Verifica che la definizione della funzione
+    abbia uno schema piatto con tipi
+    supportati (`string` o `number`)
+    e restituisce la mappa `{param: tipo}`.
+    """
     SUPP_FLAT_TYPES = {"string", "number"}
     if not isinstance(func, dict):
         raise ValueError("La definizione della funzione deve essere un dict")
@@ -311,6 +338,10 @@ def generate_number_value(
         base_ids: list[int],
         end_token_str: str
 ) -> str:
+    """Genera un valore numerico token per token a partire da `base_ids`,
+    accettando solo prefissi/numeri JSON validi e fermandosi quando viene
+    emesso il delimitatore di chiusura (`end_token_str`, es. `,` o `}`).
+    """
     NUM_PREFIX = re.compile(r"^-?(?:\d+(?:\.\d*)?|\.\d+)?(?:[eE][+-]?\d*)?$")
     gen_ids: list[int] = []
     for _ in range(8):
@@ -328,10 +359,15 @@ def generate_number_value(
             stripped = cand.strip()
             if stripped.endswith(end_token_str):
                 num_part = stripped[:-len(end_token_str)].strip()
-                if num_part and re.fullmatch(
-                    r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?", num_part
+                if (
+                    num_part
+                    and re.fullmatch(
+                        r"-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?",
+                        num_part
+                        )
+                    and isinstance(num_part, str)
                 ):
-                    return num_part
+                    return str(num_part)
             if NUM_PREFIX.fullmatch(stripped):
                 chosen = tid
                 break
@@ -346,6 +382,9 @@ def generate_number_value(
 
 
 def is_unescaped_closing_quote(s: str) -> bool:
+    """Verifica se una stringa termina con un carattere `"` non preceduto da
+    un numero dispari di backslash (quindi effettivamente non escapato).
+    """
     if not s.endswith('"'):
         return False
     backslashes = 0
@@ -357,6 +396,11 @@ def is_unescaped_closing_quote(s: str) -> bool:
 
 
 def has_repetition_loop(text: str) -> bool:
+    """Rileva eventuali ripetizioni cicliche o
+    pattern anomali nelle stringhe
+    estratte (es. substringhe ripetute di almeno
+    6 caratteri o pattern `cat.*`).
+    """
     if len(text) < 12:
         return False
     if re.search(r"(.{6,})\1", text):
@@ -366,7 +410,14 @@ def has_repetition_loop(text: str) -> bool:
     return False
 
 
-def penalize_repeated_tokens(logits: list[float], gen_ids: list[int], penalty: float = 1.5) -> list[float]:
+def penalize_repeated_tokens(
+        logits: list[float],
+        gen_ids: list[int],
+        penalty: float = 1.5
+) -> list[float]:
+    """Attenua i logit dei token gia' generati (`gen_ids`) per ridurre i loop
+    ripetitivi durante la generazione di stringhe.
+    """
     if not gen_ids or penalty <= 1.0:
         return logits
     adjusted = list(logits)
@@ -376,7 +427,14 @@ def penalize_repeated_tokens(logits: list[float], gen_ids: list[int], penalty: f
     return adjusted
 
 
-def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 18) -> str:
+def generate_string_value(
+        model: llm,
+        base_ids: list[int],
+        max_tokens: int = 18
+) -> str:
+    """Genera il contenuto di una stringa JSON fino a incontrare una chiusura
+    valida con virgolette non escapate oppure fino a `max_tokens`.
+    """
     gen_ids: list[int] = []
     for _ in range(max_tokens):
         raw_logits = model.get_logits_from_input_ids(base_ids + gen_ids)
@@ -392,10 +450,13 @@ def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 18)
                 continue
             if is_unescaped_closing_quote(cand):
                 try:
-                    return json.loads('"' + cand)
+                    return str(json.loads('"' + cand))
                 except json.JSONDecodeError:
                     continue
-            if cand.endswith("\\") and not is_unescaped_closing_quote(cand + '"'):
+            if (
+                cand.endswith("\\")
+                and not is_unescaped_closing_quote(cand + '"')
+            ):
                 test_str = cand + '\\"'
             else:
                 test_str = cand + '"'
@@ -407,20 +468,26 @@ def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 18)
                 continue
         if chosen is None:
             safe_text = current_text.replace("\n", "").replace("\r", "")
-            if safe_text.endswith("\\") and not is_unescaped_closing_quote(safe_text + '"'):
+            if (
+                safe_text.endswith("\\")
+                and not is_unescaped_closing_quote(safe_text + '"')
+            ):
                 safe_text = safe_text[:-1]
             try:
-                return json.loads('"' + safe_text + '"')
+                return str(json.loads('"' + safe_text + '"'))
             except json.JSONDecodeError:
-                return safe_text
+                return str(safe_text)
         gen_ids.append(chosen)
     final_text = model.decode(gen_ids).replace("\n", "").replace("\r", "")
-    if final_text.endswith("\\") and not is_unescaped_closing_quote(final_text + '"'):
+    if (
+        final_text.endswith("\\")
+        and not is_unescaped_closing_quote(final_text + '"')
+    ):
         final_text = final_text[:-1]
     try:
-        return json.loads('"' + final_text + '"')
+        return str(json.loads('"' + final_text + '"'))
     except json.JSONDecodeError:
-        return final_text
+        return str(final_text)
 
 
 def generate_args(
@@ -429,6 +496,11 @@ def generate_args(
         func: dict[str, Any],
         error_feedback: list[str] | None = None
 ) -> dict[str, Any]:
+    """Costruisce incrementalmente l'oggetto
+    JSON degli argomenti per `func`
+    guidando il prefisso di generazione chiave
+    per chiave in base al tipo atteso.
+    """
     flat_types = validate_flat_schema(func)
     if not flat_types:
         return {}
@@ -443,8 +515,11 @@ def generate_args(
         if param_type == "string":
             prefix_str += f'"{key}": "'
             base_ids = model.encode(context + prefix_str)[0].tolist()
-            max_tok = 10 if(func.get("name") == "fn_substitute_string_with_regex"
-                and key in {"regex", "replacement"}) else 14
+            fn_sub_str_reg = "fn_substitute_string_with_regex"
+            max_tok = 10 if (
+                func.get("name") == fn_sub_str_reg
+                and key in {"regex", "replacement"}
+                ) else 14
             val = generate_string_value(model, base_ids, max_tok)
             result[key] = val
             encoded_val = json.dumps(val, ensure_ascii=False)
@@ -463,24 +538,22 @@ def generate_args(
     return result
 
 
-"""Questa funzione genera gli argomenti per la"
-"funzione scelta fino a due tentativi:"
-"al primo giro chiama generate_args senza feedback,"
-"poi controlla sia lo schema sia la coerenza"
-"semantica. Se non ci sono errori restituisce"
-"subito gli argomenti; altrimenti riprova una"
-"seconda volta passando a generate_args gli"
-"errori di schema del primo tentativo come"
-"feedback per far correggere il modello,"
-"e alla fine restituisce gli argomenti ottenuti"
-"insieme agli eventuali errori di schema residui."""
-
-
 def generate_args_with_retry(
         model: llm,
         request: str,
         func: dict[str, Any]
 ) -> tuple[dict[str, Any], list[str]]:
+    """Questa funzione genera gli argomenti per la"
+    "funzione scelta fino a due tentativi:"
+    "al primo giro chiama generate_args senza feedback,"
+    "poi controlla sia lo schema sia la coerenza"
+    "semantica. Se non ci sono errori restituisce"
+    "subito gli argomenti; altrimenti riprova una"
+    "seconda volta passando a generate_args gli"
+    "errori di schema del primo tentativo come"
+    "feedback per far correggere il modello,"
+    "e alla fine restituisce gli argomenti ottenuti"
+    "insieme agli eventuali errori di schema residui."""
     errors: list[str] = []
     args: dict[str, Any] = {}
     for attempt in range(2):
@@ -500,22 +573,20 @@ def generate_args_with_retry(
     return args, errors
 
 
-"""Questa funzione normalizza gli argomenti generati dal modello"
-"applicando regole specifiche per alcune funzioni: prima copia il"
-"dizionario args per non alterare l'originale, poi per"
-"fn_substitute_string_with_regex imposta regex o replacement"
-"standard quando nella richiesta compaiono frasi chiave come"
-"'all numbers' o 'with asterisks', e infine per fn_greet allinea"
-"la capitalizzazione del nome a quella presente nella richiesta"
-"originale ripulendo la punteggiatura; alla fine restituisce il"
-"dizionario aggiornato."""
-
-
 def normalize_args(
         request: str,
         func_name: str,
         args: dict[str, Any]
 ) -> dict[str, Any]:
+    """Questa funzione normalizza gli argomenti generati dal modello"
+    "applicando regole specifiche per alcune funzioni: prima copia il"
+    "dizionario args per non alterare l'originale, poi per"
+    "fn_substitute_string_with_regex imposta regex o replacement"
+    "standard quando nella richiesta compaiono frasi chiave come"
+    "'all numbers' o 'with asterisks', e infine per fn_greet allinea"
+    "la capitalizzazione del nome a quella presente nella richiesta"
+    "originale ripulendo la punteggiatura; alla fine restituisce il"
+    "dizionario aggiornato."""
     if not isinstance(args, dict):
         return args
     fixed = dict(args)
@@ -530,9 +601,10 @@ def normalize_args(
         if "with asterisks" in request_lower:
             fixed["replacement"] = "*"
         m_sub = re.search(
-        r"substitute\s+(?:the\s+word\s+)?'([^']+)'\s+with\s+'([^']+)'\s+in\s+'([^']+)'",
-        request,
-        flags=re.IGNORECASE,
+            r"substitute\s+(?:the\s+word\s+)?'([^']+)"
+            + r"'\s+with\s+'([^']+)'\s+in\s+'([^']+)'",
+            request,
+            flags=re.IGNORECASE,
         )
         if m_sub:
             fixed["regex"] = m_sub.group(1)
