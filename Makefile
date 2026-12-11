@@ -7,8 +7,12 @@ install:
 	uv sync
 
 run:
+	mkdir -p "$(CURDIR)/.cache/huggingface"
+	export HF_HOME="$(CURDIR)/.cache/huggingface"; \
 	time uv run python -m src \
-	--functions_definition $(FUNC_DEF) --input $(INPUT) --output $(OUTPUT)
+		--functions_definition $(FUNC_DEF) \
+		--input $(INPUT) \
+		--output $(OUTPUT)
 
 debug:
 	$(PYTHON) -m pdb src/Main.py

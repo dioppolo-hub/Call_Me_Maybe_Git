@@ -79,6 +79,7 @@ def generate_func_name(
         completition = json.dumps(
             {"name": name},
             ensure_ascii=False,
+            separators=(",", ":"),
         )
         combined_ids = model.encode(context + completition)[0].tolist()
         if combined_ids[:len(context_ids)] != context_ids:
@@ -114,12 +115,47 @@ def generate_func_name(
             raise RuntimeError(
                 "Nessun token valido puo' continuare il nome della funzione"
             )
-        logits = model.get_logits_from_input_ids(context_ids + generated_ids)
-        next_id = max(allowed, key=logits.__getitem__)
+        if len(allowed) == 1:
+            next_id = next(iter(allowed))
+        else:
+            logits = model.get_logits_from_input_ids(context_ids + generated_ids)
+            next_id = max(allowed, key=logits.__getitem__)
         generated_ids.append(next_id)
     raise RuntimeError(
         "Generazione del nome della funzione troppo lunga"
     )
+
+
+def compact_param_schema(parameters: Any) -> dict[str, Any]:
+    if not isinstance(parameters, dict):
+        return {}
+    raw_props = (
+        parameters.get("properties")
+        if isinstance(parameters.get("properties"), dict)
+        else {
+            k: v for k, v in parameters.items()
+            if k not in {
+                "type",
+                "properties",
+                "required",
+                "description",
+                "title"
+            }
+        }
+    )
+    if not isinstance(raw_props, dict):
+        return {}
+    compact: dict[str, Any] = {}
+    for key, spec in raw_props.items():
+        if isinstance(spec, dict):
+            ptype = spec.get("type", "string")
+            if "enum" in spec and isinstance(spec["enum"], list):
+                compact[key] = {"type": ptype, "enum": spec["enum"]}
+            else:
+                compact[key] = ptype
+        else:
+            compact[key] = "string"
+    return compact
 
 
 def build_args_prompt(
@@ -129,38 +165,40 @@ def build_args_prompt(
         ) -> str:
     func_name = func.get("name", "")
     func_desc = func.get("description", "")
-    parameters = func.get("parameters", {})
+    compact_params = compact_param_schema(func.get("parameters", {}))
     feedback_block = ""
     if error_feedback:
         feedback_block = (
             "ATTENZIONE - Tentativo precedente non valido:\n"
             + "\n".join(f"-{err}" for err in error_feedback)
-            + "\nCorreggi questi errori estraendo"
-            + " SOLO i dati di input richiesti.\n\n"
+            + "\nCorreggi estraendo solo i dati di input.\n\n"
+        )
+    comp_params_json = json.dumps(
+        compact_params,
+        ensure_ascii=False,
+        separators=(',', ':')
+    )
+    extra_rule = ""
+    if func_name == "fn_get_square_root":
+        extra_rule = (
+            "Regola fn_get_square_root: estrai il numero di"
+            " INPUT da calcolare, NON il risultato della radice"
+            " (es. per 'square root of 16' il parametro a e' 16, non 4).\n"
         )
     return (
-        "Estrai valori brevi e letterali senza "
-        "ripetere frasi o pattern.\n"
-        "Chiudi subito ogni stringa JSON con '\"' appena "
-        "terminato il valore.\n"
-        "Estrai dalla richiesta SOLO i valori di"
-        " INPUT da passare alla funzione.\n"
-        "NON eseguire il calcolo o la trasformazione:"
-        " estrai i dati grezzi/parametri "
-        "che la funzione riceverà in ingresso"
-        " (es. per la radice quadrata di 16 il parametro "
-        "è 16, non 4; per la sostituzione"
-        " regex estrai il pattern e il testo di rimpiazzo "
-        "indicati nella richiesta).\n"
-        "Rispondi con un solo oggetto JSON valido"
-        " usando esattamente i nomi dei parametri.\n"
-        "Non copiare lo schema e non aggiungere chiavi extra.\n\n"
-        f"{feedback_block}"
-        f"Funzione: {func_name}\n"
-        f"Descrizione funzione: {func_desc}\n"
-        f"Schema dei parametri: {json.dumps(parameters, ensure_ascii=False)}\n"
-        f"Richiesta: {request}\n"
-        "JSON argomenti:"
+        "Estrai SOLO i parametri di INPUT originali dalla richiesta,"
+        f"{extra_rule}"
+        " senza eseguire l'operazione.\n"
+        "Esempio: per 'radice quadrata di 16' estrai 16 (non 4);"
+        " per 'inverti hello' estrai 'hello' (non 'olleh').\n"
+        "Rispondi con un solo oggetto JSON valido usando esattamente"
+        "i nomi dei parametri e chiudendo subito ogni stringa con """
+        f"{feedback_block}\n"
+        f"Funzione:{func_name}\n"
+        f"Desc:{func_desc}\n"
+        f"Parametri:{comp_params_json}\n"
+        f"Richiesta:{request}\n"
+        "JSON:"
     )
 
 
@@ -275,7 +313,7 @@ def generate_number_value(
 ) -> str:
     NUM_PREFIX = re.compile(r"^-?(?:\d+(?:\.\d*)?|\.\d+)?(?:[eE][+-]?\d*)?$")
     gen_ids: list[int] = []
-    for _ in range(24):
+    for _ in range(8):
         logits = model.get_logits_from_input_ids(base_ids + gen_ids)
         top_ids = sorted(
             range(len(logits)), key=logits.__getitem__, reverse=True
@@ -328,19 +366,6 @@ def has_repetition_loop(text: str) -> bool:
     return False
 
 
-def try_close_string(raw_inner: str) -> tuple[bool, str]:
-    cleaned = raw_inner
-    if (
-        cleaned.endswith("\\")
-        and not is_unescaped_closing_quote(cleaned + '"')
-    ):
-        cleaned = cleaned[:-1]
-        try:
-            return True, json.loads('"' + cleaned + '"')
-        except json.JSONDecodeError:
-            return False, ""
-
-
 def penalize_repeated_tokens(logits: list[float], gen_ids: list[int], penalty: float = 1.5) -> list[float]:
     if not gen_ids or penalty <= 1.0:
         return logits
@@ -351,31 +376,29 @@ def penalize_repeated_tokens(logits: list[float], gen_ids: list[int], penalty: f
     return adjusted
 
 
-def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 24) -> str:
+def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 18) -> str:
     gen_ids: list[int] = []
     for _ in range(max_tokens):
         raw_logits = model.get_logits_from_input_ids(base_ids + gen_ids)
         logits = penalize_repeated_tokens(raw_logits, gen_ids, penalty=1.5)
         top_ids = sorted(
             range(len(logits)), key=logits.__getitem__, reverse=True
-            )[:32]
+            )[:64]
         current_text = model.decode(gen_ids)
         chosen = None
         for tid in top_ids:
             cand = model.decode(gen_ids + [tid])
-            if "\n" in cand or "\r" in cand:
+            if "\n" in cand or "\r" in cand or "\x08" in cand:
                 continue
             if is_unescaped_closing_quote(cand):
                 try:
                     return json.loads('"' + cand)
                 except json.JSONDecodeError:
                     continue
-            test_str = (
-                cand + '\\"'
-                if cand.endswith("\\")
-                and not is_unescaped_closing_quote(cand + '"')
-                else cand + '"'
-            )
+            if cand.endswith("\\") and not is_unescaped_closing_quote(cand + '"'):
+                test_str = cand + '\\"'
+            else:
+                test_str = cand + '"'
             try:
                 json.loads('"' + test_str)
                 chosen = tid
@@ -383,9 +406,13 @@ def generate_string_value(model: llm, base_ids: list[int], max_tokens: int = 24)
             except json.JSONDecodeError:
                 continue
         if chosen is None:
-            raise RuntimeError(
-                f"Impossibile completare una stringa valida {current_text}"
-            )
+            safe_text = current_text.replace("\n", "").replace("\r", "")
+            if safe_text.endswith("\\") and not is_unescaped_closing_quote(safe_text + '"'):
+                safe_text = safe_text[:-1]
+            try:
+                return json.loads('"' + safe_text + '"')
+            except json.JSONDecodeError:
+                return safe_text
         gen_ids.append(chosen)
     final_text = model.decode(gen_ids).replace("\n", "").replace("\r", "")
     if final_text.endswith("\\") and not is_unescaped_closing_quote(final_text + '"'):
@@ -417,7 +444,7 @@ def generate_args(
             prefix_str += f'"{key}": "'
             base_ids = model.encode(context + prefix_str)[0].tolist()
             max_tok = 10 if(func.get("name") == "fn_substitute_string_with_regex"
-                and key in {"regex", "replacement"}) else 24
+                and key in {"regex", "replacement"}) else 14
             val = generate_string_value(model, base_ids, max_tok)
             result[key] = val
             encoded_val = json.dumps(val, ensure_ascii=False)
@@ -473,7 +500,7 @@ def generate_args_with_retry(
     return args, errors
 
 
-"Questa funzione normalizza gli argomenti generati dal modello"
+"""Questa funzione normalizza gli argomenti generati dal modello"
 "applicando regole specifiche per alcune funzioni: prima copia il"
 "dizionario args per non alterare l'originale, poi per"
 "fn_substitute_string_with_regex imposta regex o replacement"
@@ -481,7 +508,7 @@ def generate_args_with_retry(
 "'all numbers' o 'with asterisks', e infine per fn_greet allinea"
 "la capitalizzazione del nome a quella presente nella richiesta"
 "originale ripulendo la punteggiatura; alla fine restituisce il"
-"dizionario aggiornato."
+"dizionario aggiornato."""
 
 
 def normalize_args(
